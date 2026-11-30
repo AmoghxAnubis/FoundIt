@@ -1,0 +1,74 @@
+:root {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #17181b;
+  background: #f5f5f7;
+  --muted: #535a66;
+  --blue: #005bc4;
+  --border: #d6d9e0;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font-size: 1rem; line-height: 1.5; }
+button, input { font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: wait; opacity: .58; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.container { width: min(720px, calc(100% - 48px)); margin-inline: auto; }
+header { background: #fff; border-bottom: 1px solid var(--border); }
+.bar, .brand, .campus, .examples, .examples button, .results-header, .tags, .tags li, .location {
+  display: flex; align-items: center;
+}
+.bar { min-height: 64px; justify-content: space-between; }
+.brand { gap: 9px; font-weight: 700; font-size: 1.25rem; letter-spacing: -.045em; }
+.campus { gap: 7px; color: var(--muted); font-size: .875rem; }
+main { padding-block: 48px 64px; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: 3rem; line-height: 3.25rem; letter-spacing: -.055em; }
+.intro { margin-top: 10px; color: var(--muted); font-size: 1.125rem; }
+form { margin-top: 32px; }
+label { display: block; margin-bottom: 8px; font-size: .9375rem; font-weight: 600; }
+.controls { display: flex; gap: 10px; }
+.field { position: relative; flex: 1; min-width: 0; }
+.field > svg { position: absolute; left: 15px; top: 14px; color: var(--muted); pointer-events: none; }
+input { width: 100%; height: 48px; border: 1px solid #858b96; border-radius: 12px; padding: 0 14px 0 45px; color: inherit; background: #fff; }
+input::placeholder { color: #636974; }
+input[aria-invalid="true"] { border-color: #a52525; }
+.validation { color: #a52525; font-size: .875rem; margin-top: 6px; }
+.primary { height: 48px; padding-inline: 28px; border: 0; border-radius: 12px; background: var(--blue); color: #fff; font-weight: 600; }
+.primary:hover:enabled { background: #004fa9; }
+.examples { flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.examples button, .retry {
+  min-height: 44px; padding: 7px 13px; border: 1px solid var(--border); border-radius: 12px;
+  background: white; color: #333944; font-size: .875rem; font-weight: 500;
+}
+.examples button { gap: 7px; }
+.examples svg { color: var(--muted); }
+.examples button:hover:enabled, .retry:hover { background: #eef4fc; border-color: #a6b7cd; }
+.narrow { display: none; }
+.results, .feedback { margin-top: 32px; border-top: 1px solid var(--border); padding-top: 24px; }
+.results-header { gap: 12px; justify-content: space-between; margin-bottom: 14px; }
+h2 { font-size: 1.375rem; line-height: 1.75rem; letter-spacing: -.035em; }
+.results-header span, .feedback p { color: var(--muted); }
+.results-header span { font-size: .875rem; }
+.cards, .tags { padding: 0; margin: 0; list-style: none; }
+.cards { display: grid; gap: 12px; }
+.card { display: flex; align-items: flex-start; gap: 16px; padding: 16px; background: white; border: 1px solid var(--border); border-radius: 16px; }
+.item-icon { display: grid; place-items: center; flex: none; width: 46px; height: 46px; border-radius: 12px; background: #f2f3f6; color: #454d5a; }
+h3 { font-size: 1.0625rem; line-height: 1.375rem; letter-spacing: -.015em; }
+.location { gap: 4px; color: var(--muted); margin: 3px 0 10px; }
+.tags { flex-wrap: wrap; gap: 6px; }
+.tags li { gap: 4px; padding: 3px 8px; border-radius: 6px; background: #eaf3ff; color: #004a9e; font-size: .8125rem; font-weight: 600; text-transform: capitalize; }
+.feedback p, .retry { margin-top: 8px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 599px) {
+  .container { width: calc(100% - 32px); }
+  .bar { min-height: 56px; }
+  main { padding-top: 32px; }
+  h1 { font-size: 2rem; line-height: 2.25rem; }
+  .intro { font-size: 1rem; }
+  form { margin-top: 24px; }
+  .controls { flex-direction: column; }
+  .wide, .item-icon { display: none; }
+  .narrow { display: inline; }
+  .examples button { padding-inline: 10px; }
+  .card-content { width: 100%; }
+}
