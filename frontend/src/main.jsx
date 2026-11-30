@@ -9,6 +9,11 @@ const examples = [
   ["Bottle near gym", "Bottle near gym", "blue water bottle near gym", "bottle"]
 ];
 const reportIcons = ["earbuds", "earbuds", "bottle", "bottle", "umbrella", "calculator", "charger", "keys", "wallet", "notebook"];
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
+const emptyFeedback = {
+  missingItem: ["What did you lose?", "Try an item name such as earbuds, keys, or a wallet. You can keep the color and location in your description."],
+  empty: ["No matches found", "There are no matching reports in the campus demo for this item."]
+};
 
 function ResultCard({ match }) {
   return <li className="card">
@@ -18,6 +23,10 @@ function ResultCard({ match }) {
       <p className="location"><Icon name="pin" size={15} />Found at {match.location}</p>
       <ul className="tags" aria-label="Matching details">{match.reasons.map(reason =>
         <li key={reason}><Icon name="check" size={13} />{reason}</li>)}</ul>
+      {match.foundDate && match.pickupDesk && <dl className="report-details">
+        <div><dt>Found on</dt><dd><time dateTime={match.foundDate}>{dateFormat.format(new Date(match.foundDate))}</time></dd></div>
+        <div><dt>Pick up at</dt><dd>{match.pickupDesk}</dd></div>
+      </dl>}
     </div>
   </li>;
 }
@@ -31,6 +40,7 @@ function App() {
   const pending = useRef(false);
   const submitted = useRef("");
   const loading = state === "loading";
+  const feedback = emptyFeedback[state];
   const count = matches.length + (matches.length === 1 ? " result" : " results");
 
   function invalid(message) {
@@ -60,7 +70,8 @@ function App() {
       const data = await response.json();
       if (!Array.isArray(data.matches)) throw new Error("Invalid response");
       setMatches(data.matches);
-      setState(data.matches.length ? "results" : "empty");
+      if (data.matches.length) setState("results");
+      else setState(data.emptyReason === "item_unrecognized" ? "missingItem" : "empty");
     } catch {
       setState("unavailable");
     } finally {
@@ -96,15 +107,14 @@ function App() {
           </button>)}
       </div>
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-        {{ loading: "Searching…", results: count, empty: "No matches found", invalid: error, unavailable: "Search is unavailable" }[state]}
+        {feedback ? feedback.join(" ") : { loading: "Searching…", results: count, invalid: error, unavailable: "Search is unavailable" }[state]}
       </div>
       {state === "results" && <section aria-labelledby="matches" className="results">
         <div className="results-header"><h2 id="matches">Possible matches</h2><span>{count}</span></div>
         <ol className="cards">{matches.map(match => <ResultCard key={match.id} match={match} />)}</ol>
       </section>}
       {loading && <p className="feedback">Searching…</p>}
-      {state === "empty" && <section className="feedback"><h2>No matches found</h2>
-        <p>Try naming the item, such as earbuds or a water bottle.</p></section>}
+      {feedback && <section className="feedback"><h2>{feedback[0]}</h2><p>{feedback[1]}</p></section>}
       {state === "unavailable" && <section className="feedback"><h2>Search is unavailable</h2>
         <button className="retry" onClick={() => search(submitted.current)}>Retry</button></section>}
     </main>

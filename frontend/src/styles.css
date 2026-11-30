@@ -56,6 +56,10 @@ h2 { font-size: 1.375rem; line-height: 1.75rem; letter-spacing: -.035em; }
 h3 { font-size: 1.0625rem; line-height: 1.375rem; letter-spacing: -.015em; }
 .location { gap: 4px; color: var(--muted); margin: 3px 0 10px; }
 .tags { flex-wrap: wrap; gap: 6px; }
+.card-content { flex: 1; min-width: 0; }
+.report-details { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 14px 0 0; padding-top: 10px; border-top: 1px solid #ebecef; }
+.report-details dt { color: var(--muted); font-size: .8125rem; }
+.report-details dd { margin: 1px 0 0; font-size: .9375rem; }
 .tags li { gap: 4px; padding: 3px 8px; border-radius: 6px; background: #eaf3ff; color: #004a9e; font-size: .8125rem; font-weight: 600; text-transform: capitalize; }
 .feedback p, .retry { margin-top: 8px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

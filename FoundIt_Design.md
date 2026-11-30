@@ -24,6 +24,8 @@ For `black earbuds near canteen`, the section shows **Possible matches** and **2
 
 Keep the page title and search field prominent. Within each result card, give the item name the strongest weight, followed by its found location. Use text labels on the blue tags so the reasons stay readable without color.
 
+Below the match tags, show **Found on** and **Pick up at** with a readable date and the desk name. Let these fields wrap on narrow screens. Display the same calendar date in every time zone.
+
 ## Layout and styling
 
 | Element | Specification |
@@ -56,7 +58,8 @@ Keep the page title and search field prominent. Within each result card, give th
 | Start | Show the labeled field and three example buttons. Each button fills the field and submits its query. |
 | Loading | Show “Searching…” in the results area. Disable submission until the request settles. |
 | Results | Show **Possible matches**, the result count, and up to three cards in the order returned by C. |
-| No matches | Show “No matches found” and suggest naming the item, such as earbuds or a water bottle. |
+| Unrecognized item | Show “What did you lose?” and suggest adding an item name to the existing description. |
+| No reports for a recognized item | Show “No matches found” and explain that the demo has no matching report for the item. |
 | Invalid query | Show “Enter an item description” for blank input or “Shorten your description” for a long query. Place the message below the field and keep focus in it. |
 | Service error | Show “Search is unavailable” with **Retry**. Preserve the submitted description. |
 

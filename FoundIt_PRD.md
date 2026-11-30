@@ -13,7 +13,7 @@ A student types what they lost and where they last saw it. FoundIt returns up to
 | Search | Accept one description up to 120 UTF-8 bytes. Submit with **Search**, Enter, or an example button. |
 | Results | Show the item, found location, and matching details. Preserve the order returned by C. |
 | Feedback | Show loading, invalid input, empty results, and an error state with **Retry**. |
-| Data | Store ten fictional reports in a read-only C array. Each report has an ID, title, item category, color, and location. |
+| Data | Store ten fictional reports in a read-only C array. Each report has an ID, title, item category, color, found location, found date, and pickup desk. |
 
 ## How matching works
 
@@ -21,6 +21,8 @@ A student types what they lost and where they last saw it. FoundIt returns up to
 2. Include a report when its item category matches a recognized query term.
 3. Add 5 points for the item category, 3 for location, and 2 for color. Count each field once.
 4. Sort by score descending, then by numeric report ID ascending. Return the first three.
+
+Singular and plural forms use explicit aliases, including `key` and `keys`, `earbud` and `earbuds`, and both spellings of gray. Found dates and pickup desks help students tell reports apart after ranking.
 
 ## Sample reports
 
@@ -63,6 +65,8 @@ HTTP `200 OK`
       "id": 1,
       "title": "Black AirPods case",
       "location": "Cafeteria",
+      "foundDate": "2026-11-26",
+      "pickupDesk": "Student Services desk",
       "score": 10,
       "reasons": ["item", "location", "color"]
     },
@@ -70,6 +74,8 @@ HTTP `200 OK`
       "id": 2,
       "title": "Black earbuds case",
       "location": "Library",
+      "foundDate": "2026-11-28",
+      "pickupDesk": "Library circulation desk",
       "score": 7,
       "reasons": ["item", "color"]
     }
@@ -79,7 +85,7 @@ HTTP `200 OK`
 
 | Status | Behavior |
 | --- | --- |
-| `200` | Return a `matches` array. A valid query with no eligible reports returns `{"matches": []}`. |
+| `200` | Return a `matches` array. When it is empty, include `emptyReason`. Use `item_unrecognized` when the description has no recognized item term, or `no_reports` when it names a recognized item with no report. |
 | `400` | A query with no ASCII letter or digit is invalid. Return an `error` string field. |
 | `413` | A body over 120 bytes is too large. Return an `error` string field. |
 
@@ -101,5 +107,7 @@ HTTP `200 OK`
 | `blue water bottle near gym` | Report 03 scores 10, followed by 04 with 5. |
 | `earbuds` | Reports 01 and 02 both score 5. Report 01 appears first. |
 | `purple skateboard` | The UI shows the empty results state. |
+| `black near library` | The UI asks for the item name and preserves the description. |
+| `silver key near main gate` | Report 08 scores 10 and shows its found date and pickup desk. |
 | Blank or punctuation-only input | The query is rejected. |
 | C server stopped | The UI shows an error and preserves the query for **Retry**. |

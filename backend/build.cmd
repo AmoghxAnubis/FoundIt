@@ -4,9 +4,10 @@ cd /d "%~dp0"
 where cl.exe >nul 2>nul
 if errorlevel 1 call :load_tools
 if errorlevel 1 exit /b 1
-if not exist build mkdir build
-pushd build
-cl /nologo /std:c11 /W4 /O2 ..\server.c ..\matcher.c /Fe:foundit.exe /link Ws2_32.lib
+if not defined FOUNDIT_BUILD_DIR set "FOUNDIT_BUILD_DIR=%~dp0build"
+if not exist "%FOUNDIT_BUILD_DIR%" mkdir "%FOUNDIT_BUILD_DIR%"
+pushd "%FOUNDIT_BUILD_DIR%" || exit /b 1
+cl /nologo /std:c11 /W4 /O2 "%~dp0server.c" "%~dp0matcher.c" /Fe:foundit.exe /link Ws2_32.lib
 set "build_result=%errorlevel%"
 popd
 exit /b %build_result%
