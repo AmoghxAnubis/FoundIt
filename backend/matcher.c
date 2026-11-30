@@ -3,16 +3,16 @@
 #include <string.h>
 
 static const Report reports[] = {
-    {1, "Black AirPods case", "earbuds", "black", "Cafeteria", "cafeteria"},
-    {2, "Black earbuds case", "earbuds", "black", "Library", "library"},
-    {3, "Blue water bottle", "water bottle", "blue", "Gym", "gym"},
-    {4, "Green water bottle", "water bottle", "green", "Library", "library"},
-    {5, "Red umbrella", "umbrella", "red", "Main Gate", "main gate"},
-    {6, "Grey calculator", "calculator", "grey", "Lecture Hall", "lecture hall"},
-    {7, "Black charger", "charger", "black", "Computer Lab", "computer lab"},
-    {8, "Silver keys", "keys", "silver", "Main Gate", "main gate"},
-    {9, "Brown wallet", "wallet", "brown", "Cafeteria", "cafeteria"},
-    {10, "White notebook", "notebook", "white", "Library", "library"}
+    {1, "Black AirPods case", "earbuds", "black", "Cafeteria", "cafeteria", "2026-11-26", "Student Services desk"},
+    {2, "Black earbuds case", "earbuds", "black", "Library", "library", "2026-11-28", "Library circulation desk"},
+    {3, "Blue water bottle", "water bottle", "blue", "Gym", "gym", "2026-11-27", "Gym reception"},
+    {4, "Green water bottle", "water bottle", "green", "Library", "library", "2026-11-25", "Library circulation desk"},
+    {5, "Red umbrella", "umbrella", "red", "Main Gate", "main gate", "2026-11-24", "Main Gate security desk"},
+    {6, "Grey calculator", "calculator", "grey", "Lecture Hall", "lecture hall", "2026-11-23", "Student Services desk"},
+    {7, "Black charger", "charger", "black", "Computer Lab", "computer lab", "2026-11-26", "Computer Lab help desk"},
+    {8, "Silver keys", "keys", "silver", "Main Gate", "main gate", "2026-11-29", "Main Gate security desk"},
+    {9, "Brown wallet", "wallet", "brown", "Cafeteria", "cafeteria", "2026-11-27", "Student Services desk"},
+    {10, "White notebook", "notebook", "white", "Library", "library", "2026-11-28", "Library circulation desk"}
 };
 
 /* Collapse separator runs so spaces delimit both tokens and phrases. */
@@ -42,7 +42,12 @@ static int contains_term(const char *query, const char *term) {
 
 static int matches_term(const char *query, const char *term) {
     static const struct { const char *term, *alias; } aliases[] = {
-        {"earbuds", "airpods"}, {"cafeteria", "canteen"}, {"water bottle", "bottle"}
+        {"earbuds", "airpods"}, {"earbuds", "airpod"}, {"earbuds", "earbud"},
+        {"keys", "key"}, {"water bottle", "bottle"}, {"water bottle", "bottles"},
+        {"umbrella", "umbrellas"}, {"calculator", "calculators"}, {"charger", "chargers"},
+        {"wallet", "wallets"}, {"notebook", "notebooks"}, {"grey", "gray"},
+        {"cafeteria", "canteen"}, {"skateboard", "skateboards"}, {"laptop", "laptops"},
+        {"backpack", "backpacks"}, {"phone", "phones"}
     };
     if (contains_term(query, term)) return 1;
     for (size_t i = 0; i < sizeof aliases / sizeof aliases[0]; ++i) {
@@ -58,19 +63,32 @@ static int compare_matches(const void *left, const void *right) {
     return a->report->id - b->report->id;
 }
 
-int rank_reports(const char *query, size_t length, Match matches[MATCH_LIMIT]) {
+int rank_reports(const char *query, size_t length, Match matches[MATCH_LIMIT], int *item_recognized) {
     char normalized[QUERY_LIMIT + 1];
     Match eligible[sizeof reports / sizeof reports[0]];
     size_t count = 0;
+    *item_recognized = 0;
     if (length > QUERY_LIMIT || !normalize(query, length, normalized)) return -1;
 
     for (size_t i = 0; i < sizeof reports / sizeof reports[0]; ++i) {
         const Report *r = &reports[i];
         if (!matches_term(normalized, r->category)) continue;
         int place = matches_term(normalized, r->location_term);
-        int color = contains_term(normalized, r->color);
+        int color = matches_term(normalized, r->color);
         eligible[count++] = (Match){r, 5 + 3 * place + 2 * color, place, color};
     }
+    if (count == 0) {
+        /* Common campus items that have no report in the demo catalog. */
+        static const char *const unreported[] = {"skateboard", "laptop", "backpack", "phone"};
+        for (size_t i = 0; i < sizeof unreported / sizeof unreported[0]; ++i) {
+            if (matches_term(normalized, unreported[i])) {
+                *item_recognized = 1;
+                break;
+            }
+        }
+        return 0;
+    }
+    *item_recognized = 1;
     qsort(eligible, count, sizeof eligible[0], compare_matches);
     if (count > MATCH_LIMIT) count = MATCH_LIMIT;
     memcpy(matches, eligible, count * sizeof matches[0]);

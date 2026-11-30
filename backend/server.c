@@ -31,9 +31,16 @@ static void bad_request(SOCKET client) {
 
 static void respond_matches(SOCKET client, const char *query, size_t length) {
     Match matches[MATCH_LIMIT];
-    int count = rank_reports(query, length, matches);
+    int item_recognized;
+    int count = rank_reports(query, length, matches, &item_recognized);
     if (count < 0) {
         respond(client, "400 Bad Request", "{\"error\":\"Enter an item description\"}");
+        return;
+    }
+    if (count == 0) {
+        respond(client, "200 OK", item_recognized
+            ? "{\"matches\":[],\"emptyReason\":\"no_reports\"}"
+            : "{\"matches\":[],\"emptyReason\":\"item_unrecognized\"}");
         return;
     }
     char json[2048] = "{\"matches\":[";
@@ -43,9 +50,10 @@ static void respond_matches(SOCKET client, const char *query, size_t length) {
         /* Titles and locations are fixed strings from the report catalog. */
         int n = snprintf(json + used, sizeof json - used,
             "%s{\"id\":%d,\"title\":\"%s\",\"location\":\"%s\",\"score\":%d,"
-            "\"reasons\":[\"item\"%s%s]}",
+            "\"foundDate\":\"%s\",\"pickupDesk\":\"%s\",\"reasons\":[\"item\"%s%s]}",
             i ? "," : "", m->report->id, m->report->title, m->report->location,
-            m->score, m->location_match ? ",\"location\"" : "", m->color_match ? ",\"color\"" : "");
+            m->score, m->report->found_date, m->report->pickup_desk,
+            m->location_match ? ",\"location\"" : "", m->color_match ? ",\"color\"" : "");
         if (n < 0 || (size_t)n + 3 > sizeof json - used) {
             respond(client, "500 Internal Server Error", "{\"error\":\"Result too large\"}");
             return;
@@ -130,22 +138,33 @@ static void handle_client(SOCKET client) {
     respond_matches(client, query, (size_t)length);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    int port = 8080;
+    if (argc == 3 && strcmp(argv[1], "--port") == 0) {
+        char *end;
+        long value = strtol(argv[2], &end, 10);
+        if (end == argv[2] || *end || value < 0 || value > 65535) return EXIT_FAILURE;
+        port = (int)value;
+    } else if (argc != 1) {
+        fprintf(stderr, "Usage: foundit.exe [--port 0-65535]\n");
+        return EXIT_FAILURE;
+    }
     WSADATA data;
     if (WSAStartup(MAKEWORD(2, 2), &data) != 0) return EXIT_FAILURE;
     SOCKET server = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     struct sockaddr_in address = {0};
     address.sin_family = AF_INET;
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    address.sin_port = htons(8080);
+    address.sin_port = htons((u_short)port);
+    int address_size = sizeof address;
     if (server == INVALID_SOCKET || bind(server, (struct sockaddr *)&address, sizeof address) ||
-        listen(server, SOMAXCONN)) {
-        fprintf(stderr, "Cannot listen on 127.0.0.1:8080 (Winsock %d)\n", WSAGetLastError());
+        listen(server, SOMAXCONN) || getsockname(server, (struct sockaddr *)&address, &address_size)) {
+        fprintf(stderr, "Cannot listen on 127.0.0.1:%d (Winsock %d)\n", port, WSAGetLastError());
         if (server != INVALID_SOCKET) closesocket(server);
         WSACleanup();
         return EXIT_FAILURE;
     }
-    puts("FoundIt listening on http://127.0.0.1:8080");
+    printf("FoundIt listening on http://127.0.0.1:%u\n", (unsigned)ntohs(address.sin_port));
     fflush(stdout);
     for (;;) {
         SOCKET client = accept(server, NULL, NULL);
