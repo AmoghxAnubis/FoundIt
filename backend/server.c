@@ -1,0 +1,163 @@
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "matcher.h"
+
+static int send_all(SOCKET client, const char *data, int remaining) {
+    while (remaining > 0) {
+        int sent = send(client, data, remaining, 0);
+        if (sent <= 0) return 0;
+        remaining -= sent;
+        data += sent;
+    }
+    return 1;
+}
+
+static void respond(SOCKET client, const char *status, const char *json) {
+    char header[256];
+    int size = (int)strlen(json);
+    int n = snprintf(header, sizeof header,
+        "HTTP/1.1 %s\r\nContent-Type: application/json; charset=utf-8\r\n"
+        "Content-Length: %d\r\nConnection: close\r\n\r\n", status, size);
+    if (send_all(client, header, n)) send_all(client, json, size);
+}
+
+static void bad_request(SOCKET client) {
+    respond(client, "400 Bad Request", "{\"error\":\"Invalid request\"}");
+}
+
+static void respond_matches(SOCKET client, const char *query, size_t length) {
+    Match matches[MATCH_LIMIT];
+    int count = rank_reports(query, length, matches);
+    if (count < 0) {
+        respond(client, "400 Bad Request", "{\"error\":\"Enter an item description\"}");
+        return;
+    }
+    char json[2048] = "{\"matches\":[";
+    size_t used = strlen(json);
+    for (int i = 0; i < count; ++i) {
+        const Match *m = &matches[i];
+        /* Titles and locations are fixed strings from the report catalog. */
+        int n = snprintf(json + used, sizeof json - used,
+            "%s{\"id\":%d,\"title\":\"%s\",\"location\":\"%s\",\"score\":%d,"
+            "\"reasons\":[\"item\"%s%s]}",
+            i ? "," : "", m->report->id, m->report->title, m->report->location,
+            m->score, m->location_match ? ",\"location\"" : "", m->color_match ? ",\"color\"" : "");
+        if (n < 0 || (size_t)n + 3 > sizeof json - used) {
+            respond(client, "500 Internal Server Error", "{\"error\":\"Result too large\"}");
+            return;
+        }
+        used += (size_t)n;
+    }
+    memcpy(json + used, "]}", 3);
+    respond(client, "200 OK", json);
+}
+
+/* Saturate at the first disallowed size even for very long decimal values. */
+static int parse_length(const char *value) {
+    int length = 0;
+    while (*value == ' ' || *value == '\t') ++value;
+    if (*value < '0' || *value > '9') return -1;
+    while (*value >= '0' && *value <= '9') {
+        if (length <= QUERY_LIMIT) length = length * 10 + (*value - '0');
+        ++value;
+    }
+    while (*value == ' ' || *value == '\t') ++value;
+    return *value ? -1 : length;
+}
+
+static void handle_client(SOCKET client) {
+    char buffer[8193] = {0};
+    int used = 0;
+    char *body;
+    while (!(body = strstr(buffer, "\r\n\r\n"))) {
+        if (used == sizeof buffer - 1) {
+            respond(client, "431 Request Header Fields Too Large", "{\"error\":\"Headers too large\"}");
+            return;
+        }
+        int n = recv(client, buffer + used, (int)sizeof buffer - 1 - used, 0);
+        if (n <= 0) { bad_request(client); return; }
+        used += n;
+        buffer[used] = '\0';
+    }
+    body += 4;
+    char *line = strstr(buffer, "\r\n");
+    *line = '\0';
+    char method[16], path[2048], version[16], extra;
+    if (sscanf_s(buffer, "%15s %2047s %15s %c", method, (unsigned)sizeof method,
+        path, (unsigned)sizeof path, version, (unsigned)sizeof version, &extra, 1u) != 3 ||
+        (strcmp(version, "HTTP/1.1") && strcmp(version, "HTTP/1.0"))) {
+        bad_request(client); return;
+    }
+    if (strcmp(path, "/match")) {
+        respond(client, "404 Not Found", "{\"error\":\"Unknown endpoint\"}"); return;
+    }
+    if (strcmp(method, "POST")) {
+        respond(client, "405 Method Not Allowed", "{\"error\":\"Use POST\"}"); return;
+    }
+    int length = -1;
+    for (line += 2; line < body - 2;) {
+        char *end = strstr(line, "\r\n");
+        *end = '\0';
+        char *colon = strchr(line, ':');
+        if (!colon) { bad_request(client); return; }
+        *colon = '\0';
+        if (_stricmp(line, "Content-Length") == 0) {
+            if (length >= 0 || (length = parse_length(colon + 1)) < 0) {
+                bad_request(client); return;
+            }
+        } else if (_stricmp(line, "Transfer-Encoding") == 0) {
+            bad_request(client); return;
+        }
+        line = end + 2;
+    }
+    if (length < 0) { bad_request(client); return; }
+    if (length > QUERY_LIMIT) {
+        respond(client, "413 Payload Too Large", "{\"error\":\"Shorten your description\"}"); return;
+    }
+    char query[QUERY_LIMIT];
+    int received = used - (int)(body - buffer);
+    if (received > length) received = length;
+    memcpy(query, body, (size_t)received);
+    while (received < length) {
+        int n = recv(client, query + received, length - received, 0);
+        if (n <= 0) { bad_request(client); return; }
+        received += n;
+    }
+    respond_matches(client, query, (size_t)length);
+}
+
+int main(void) {
+    WSADATA data;
+    if (WSAStartup(MAKEWORD(2, 2), &data) != 0) return EXIT_FAILURE;
+    SOCKET server = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    struct sockaddr_in address = {0};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = htons(8080);
+    if (server == INVALID_SOCKET || bind(server, (struct sockaddr *)&address, sizeof address) ||
+        listen(server, SOMAXCONN)) {
+        fprintf(stderr, "Cannot listen on 127.0.0.1:8080 (Winsock %d)\n", WSAGetLastError());
+        if (server != INVALID_SOCKET) closesocket(server);
+        WSACleanup();
+        return EXIT_FAILURE;
+    }
+    puts("FoundIt listening on http://127.0.0.1:8080");
+    fflush(stdout);
+    for (;;) {
+        SOCKET client = accept(server, NULL, NULL);
+        if (client == INVALID_SOCKET) break;
+        DWORD timeout = 5000;
+        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
+        setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, (const char *)&timeout, sizeof timeout);
+        handle_client(client);
+        shutdown(client, SD_SEND);
+        closesocket(client);
+    }
+    closesocket(server);
+    WSACleanup();
+    return EXIT_FAILURE;
+}
