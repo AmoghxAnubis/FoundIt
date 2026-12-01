@@ -26,6 +26,18 @@ int store_open(const char *path) {
 
 void store_close(void) { sqlite3_close(db); }
 
+int store_is_returned(const char *reference) {
+    sqlite3_stmt *s;
+    const char *sql = "SELECT returned FROM reports WHERE id=CAST(substr(?1,4) AS INTEGER)-10 "
+                      "AND printf('fi %d',id+10)=?1";
+    if (sqlite3_prepare_v2(db, sql, -1, &s, NULL) != SQLITE_OK) return -1;
+    sqlite3_bind_text(s, 1, reference, -1, SQLITE_STATIC);
+    int rc = sqlite3_step(s);
+    int result = rc == SQLITE_ROW ? sqlite3_column_int(s, 0) : (rc == SQLITE_DONE ? 0 : -1);
+    sqlite3_finalize(s);
+    return result;
+}
+
 int store_visit(void (*visit)(const Report *, void *), void *context) {
     sqlite3_stmt *s;
     if (sqlite3_prepare_v2(db, "SELECT id+10,title,category,color,location,lower(location),found_date,pickup_desk "
@@ -105,16 +117,17 @@ static int record_report(sqlite3_stmt *fields, char *json, size_t capacity) {
     return status;
 }
 
-int store_write(int returning, const char *body, char *json, size_t capacity) {
+int store_request(DeskAction action, const char *body, char *json, size_t capacity) {
     sqlite3_stmt *s;
-    const char *sql = returning
-        ? "UPDATE reports SET returned=1 WHERE receipt=json_extract(?1,'$.receipt') RETURNING id+10"
-        : "SELECT json_extract(?1,'$.receipt'),trim(json_extract(?1,'$.title')),json_extract(?1,'$.category'),"
+    const char *sql = "SELECT json_extract(?1,'$.receipt'),trim(json_extract(?1,'$.title')),json_extract(?1,'$.category'),"
           "json_extract(?1,'$.color'),json_extract(?1,'$.location'),json_extract(?1,'$.foundDate'),json_extract(?1,'$.pickupDesk'),"
           "json_extract(?1,'$.category') IN (SELECT value FROM json_each(?2,'$.categories')) AND "
           "json_extract(?1,'$.color') IN (SELECT value FROM json_each(?2,'$.colors')) AND "
           "json_extract(?1,'$.location') IN (SELECT value FROM json_each(?2,'$.locations')) AND "
           "json_extract(?1,'$.pickupDesk') IN (SELECT value FROM json_each(?2,'$.desks')) AND json_type(?1,'$.title')='text'";
+    if (action == RECORD_RETURN) sql = "UPDATE reports SET returned=1 WHERE receipt=json_extract(?1,'$.receipt') RETURNING id+10";
+    if (action == CHECK_RECEIPT) sql = "SELECT json_object('id',id+10,'title',title,'pickupDesk',pickup_desk,'returned',returned) "
+                                       "FROM reports WHERE receipt=json_extract(?1,'$.receipt')";
     if (sqlite3_prepare_v2(db, "SELECT json_valid(?1)", -1, &s, NULL) != SQLITE_OK) return 500;
     sqlite3_bind_text(s, 1, body, -1, SQLITE_STATIC);
     int valid = sqlite3_step(s) == SQLITE_ROW && sqlite3_column_int(s, 0);
@@ -122,15 +135,18 @@ int store_write(int returning, const char *body, char *json, size_t capacity) {
     if (!valid) return 400;
     if (sqlite3_prepare_v2(db, sql, -1, &s, NULL) != SQLITE_OK) return 500;
     sqlite3_bind_text(s, 1, body, -1, SQLITE_STATIC);
-    if (!returning) sqlite3_bind_text(s, 2, options, -1, SQLITE_STATIC);
+    if (action == CREATE_REPORT) sqlite3_bind_text(s, 2, options, -1, SQLITE_STATIC);
     int rc = sqlite3_step(s);
     int status = 500;
     if (rc == SQLITE_ROW) {
-        if (returning) {
+        if (action == CHECK_RECEIPT) {
+            snprintf(json, capacity, "%s", sqlite3_column_text(s, 0));
+            status = 200;
+        } else if (action == RECORD_RETURN) {
             snprintf(json, capacity, "{\"id\":%d,\"returned\":true}", sqlite3_column_int(s, 0));
             status = 200;
         } else status = record_report(s, json, capacity);
-    } else if (returning && rc == SQLITE_DONE) status = 404;
+    } else if (action != CREATE_REPORT && rc == SQLITE_DONE) status = 404;
     if (sqlite3_finalize(s) != SQLITE_OK) return 500;
     return status;
 }
