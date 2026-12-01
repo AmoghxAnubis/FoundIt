@@ -18,6 +18,6 @@ typedef struct {
 } Match;
 
 /* Returns a match count, -1 for invalid input, or -2 for a storage failure. */
-int rank_reports(const char *query, size_t length, Match matches[MATCH_LIMIT], EmptyReason *empty_reason);
+int rank_reports(const char *query, size_t length, Match matches[MATCH_LIMIT], EmptyReason *empty_reason, int include_samples);
 
 #endif
