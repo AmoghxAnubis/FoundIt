@@ -34,8 +34,8 @@ static void bad_request(SOCKET client) {
 
 static void respond_matches(SOCKET client, const char *query, size_t length) {
     Match matches[MATCH_LIMIT];
-    int item_recognized;
-    int count = rank_reports(query, length, matches, &item_recognized);
+    EmptyReason empty_reason;
+    int count = rank_reports(query, length, matches, &empty_reason);
     if (count == -2) {
         respond(client, "503 Service Unavailable", "{\"error\":\"Report storage is unavailable\"}");
         return;
@@ -45,9 +45,10 @@ static void respond_matches(SOCKET client, const char *query, size_t length) {
         return;
     }
     if (count == 0) {
-        respond(client, "200 OK", item_recognized
-            ? "{\"matches\":[],\"emptyReason\":\"no_reports\"}"
-            : "{\"matches\":[],\"emptyReason\":\"item_unrecognized\"}");
+        static const char *const reasons[] = {"item_unrecognized", "no_reports", "unknown_reference", "returned"};
+        char result[80];
+        snprintf(result, sizeof result, "{\"matches\":[],\"emptyReason\":\"%s\"}", reasons[empty_reason]);
+        respond(client, "200 OK", result);
         return;
     }
     char json[2048] = "{\"matches\":[";
@@ -118,8 +119,10 @@ static void handle_client(SOCKET client) {
     if (!strcmp(method, "GET") && !strcmp(path, "/desk/options")) {
         respond(client, "200 OK", store_options()); return;
     }
-    int returning = strcmp(path, "/desk/return") == 0;
-    int desk = returning || strcmp(path, "/desk/report") == 0;
+    DeskAction action = CREATE_REPORT;
+    if (!strcmp(path, "/desk/return")) action = RECORD_RETURN;
+    if (!strcmp(path, "/desk/receipt")) action = CHECK_RECEIPT;
+    int desk = action != CREATE_REPORT || strcmp(path, "/desk/report") == 0;
     if (!desk && strcmp(path, "/match")) {
         respond(client, "404 Not Found", "{\"error\":\"Unknown endpoint\"}"); return;
     }
@@ -167,8 +170,8 @@ static void handle_client(SOCKET client) {
         !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, query, length, NULL, 0)) {
         bad_request(client); return;
     }
-    char result[128];
-    switch (store_write(returning, query, result, sizeof result)) {
+    char result[512];
+    switch (store_request(action, query, result, sizeof result)) {
         case 200: respond(client, "200 OK", result); break;
         case 400: respond(client, "400 Bad Request", "{\"error\":\"Check the report fields and found date.\"}"); break;
         case 404: respond(client, "404 Not Found", "{\"error\":\"No report matches that private receipt.\"}"); break;
