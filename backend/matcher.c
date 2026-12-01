@@ -1,4 +1,6 @@
 #include "matcher.h"
+#include "store.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -57,27 +59,45 @@ static int matches_term(const char *query, const char *term) {
     return 0;
 }
 
-static int compare_matches(const void *left, const void *right) {
-    const Match *a = left, *b = right;
-    if (a->score != b->score) return b->score - a->score;
-    return a->report->id - b->report->id;
+typedef struct {
+    const char *query;
+    Match *best;
+    int count;
+} Ranking;
+
+static void consider(const Report *r, void *context) {
+    Ranking *ranking = context;
+    char reference[32];
+    snprintf(reference, sizeof reference, "fi %d", r->id);
+    int exact = strcmp(ranking->query, reference) == 0;
+    if (!exact && !matches_term(ranking->query, r->category)) return;
+    int place = matches_term(ranking->query, r->location_term);
+    int color = matches_term(ranking->query, r->color);
+    Match candidate = {*r, exact ? 0 : 5 + 3 * place + 2 * color, place, color};
+    int pos = 0;
+    while (pos < ranking->count) {
+        const Match *other = &ranking->best[pos];
+        if (candidate.score > other->score || (candidate.score == other->score && r->id < other->report.id)) break;
+        ++pos;
+    }
+    if (pos == MATCH_LIMIT) return;
+    if (ranking->count < MATCH_LIMIT) ++ranking->count;
+    for (int j = ranking->count - 1; j > pos; --j) ranking->best[j] = ranking->best[j-1];
+    ranking->best[pos] = candidate;
 }
 
 int rank_reports(const char *query, size_t length, Match matches[MATCH_LIMIT], int *item_recognized) {
     char normalized[QUERY_LIMIT + 1];
-    Match eligible[sizeof reports / sizeof reports[0]];
-    size_t count = 0;
+    Ranking ranking = {normalized, matches, 0};
     *item_recognized = 0;
     if (length > QUERY_LIMIT || !normalize(query, length, normalized)) return -1;
 
-    for (size_t i = 0; i < sizeof reports / sizeof reports[0]; ++i) {
-        const Report *r = &reports[i];
-        if (!matches_term(normalized, r->category)) continue;
-        int place = matches_term(normalized, r->location_term);
-        int color = matches_term(normalized, r->color);
-        eligible[count++] = (Match){r, 5 + 3 * place + 2 * color, place, color};
-    }
-    if (count == 0) {
+    size_t end = strlen(normalized);
+    if (end && normalized[end-1] == ' ') normalized[end-1] = '\0';
+    for (size_t i = 0; i < sizeof reports / sizeof reports[0]; ++i) consider(&reports[i], &ranking);
+    if (!store_visit(consider, &ranking)) return -2;
+    if (!ranking.count) {
+        if (strncmp(normalized, "fi ", 3) == 0) *item_recognized = 1;
         /* Common campus items that have no report in the demo catalog. */
         static const char *const unreported[] = {"skateboard", "laptop", "backpack", "phone"};
         for (size_t i = 0; i < sizeof unreported / sizeof unreported[0]; ++i) {
@@ -89,8 +109,5 @@ int rank_reports(const char *query, size_t length, Match matches[MATCH_LIMIT], i
         return 0;
     }
     *item_recognized = 1;
-    qsort(eligible, count, sizeof eligible[0], compare_matches);
-    if (count > MATCH_LIMIT) count = MATCH_LIMIT;
-    memcpy(matches, eligible, count * sizeof matches[0]);
-    return (int)count;
+    return ranking.count;
 }

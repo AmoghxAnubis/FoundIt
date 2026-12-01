@@ -5,6 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "matcher.h"
+#include "store.h"
+
+enum { DESK_LIMIT = 2048 };
 
 static int send_all(SOCKET client, const char *data, int remaining) {
     while (remaining > 0) {
@@ -33,6 +36,10 @@ static void respond_matches(SOCKET client, const char *query, size_t length) {
     Match matches[MATCH_LIMIT];
     int item_recognized;
     int count = rank_reports(query, length, matches, &item_recognized);
+    if (count == -2) {
+        respond(client, "503 Service Unavailable", "{\"error\":\"Report storage is unavailable\"}");
+        return;
+    }
     if (count < 0) {
         respond(client, "400 Bad Request", "{\"error\":\"Enter an item description\"}");
         return;
@@ -47,12 +54,20 @@ static void respond_matches(SOCKET client, const char *query, size_t length) {
     size_t used = strlen(json);
     for (int i = 0; i < count; ++i) {
         const Match *m = &matches[i];
-        /* Titles and locations are fixed strings from the report catalog. */
+        /* New titles may contain quotes and backslashes. Controls are rejected at intake. */
+        char title[2 * sizeof m->report.title];
+        char *out = title;
+        for (const char *p = m->report.title; *p; ++p) {
+            if (*p == '"' || *p == '\\') *out++ = '\\';
+            *out++ = *p;
+        }
+        *out = '\0';
         int n = snprintf(json + used, sizeof json - used,
-            "%s{\"id\":%d,\"title\":\"%s\",\"location\":\"%s\",\"score\":%d,"
-            "\"foundDate\":\"%s\",\"pickupDesk\":\"%s\",\"reasons\":[\"item\"%s%s]}",
-            i ? "," : "", m->report->id, m->report->title, m->report->location,
-            m->score, m->report->found_date, m->report->pickup_desk,
+            "%s{\"id\":%d,\"title\":\"%s\",\"location\":\"%s\",\"score\":%d,\"category\":\"%s\",\"sample\":%s,"
+            "\"foundDate\":\"%s\",\"pickupDesk\":\"%s\",\"reasons\":[\"%s\"%s%s]}",
+            i ? "," : "", m->report.id, title, m->report.location,
+            m->score, m->report.category, m->report.id <= 10 ? "true" : "false",
+            m->report.found_date, m->report.pickup_desk, m->score ? "item" : "reference",
             m->location_match ? ",\"location\"" : "", m->color_match ? ",\"color\"" : "");
         if (n < 0 || (size_t)n + 3 > sizeof json - used) {
             respond(client, "500 Internal Server Error", "{\"error\":\"Result too large\"}");
@@ -70,7 +85,7 @@ static int parse_length(const char *value) {
     while (*value == ' ' || *value == '\t') ++value;
     if (*value < '0' || *value > '9') return -1;
     while (*value >= '0' && *value <= '9') {
-        if (length <= QUERY_LIMIT) length = length * 10 + (*value - '0');
+        if (length <= DESK_LIMIT) length = length * 10 + (*value - '0');
         ++value;
     }
     while (*value == ' ' || *value == '\t') ++value;
@@ -100,13 +115,19 @@ static void handle_client(SOCKET client) {
         (strcmp(version, "HTTP/1.1") && strcmp(version, "HTTP/1.0"))) {
         bad_request(client); return;
     }
-    if (strcmp(path, "/match")) {
+    if (!strcmp(method, "GET") && !strcmp(path, "/desk/options")) {
+        respond(client, "200 OK", store_options()); return;
+    }
+    int returning = strcmp(path, "/desk/return") == 0;
+    int desk = returning || strcmp(path, "/desk/report") == 0;
+    if (!desk && strcmp(path, "/match")) {
         respond(client, "404 Not Found", "{\"error\":\"Unknown endpoint\"}"); return;
     }
     if (strcmp(method, "POST")) {
         respond(client, "405 Method Not Allowed", "{\"error\":\"Use POST\"}"); return;
     }
     int length = -1;
+    int desk_header = 0;
     for (line += 2; line < body - 2;) {
         char *end = strstr(line, "\r\n");
         *end = '\0';
@@ -117,16 +138,21 @@ static void handle_client(SOCKET client) {
             if (length >= 0 || (length = parse_length(colon + 1)) < 0) {
                 bad_request(client); return;
             }
+        } else if (_stricmp(line, "X-FoundIt-Action") == 0) {
+            const char *value = colon + 1;
+            value += strspn(value, " \t");
+            desk_header = strcmp(value, "desk") == 0;
         } else if (_stricmp(line, "Transfer-Encoding") == 0) {
             bad_request(client); return;
         }
         line = end + 2;
     }
     if (length < 0) { bad_request(client); return; }
-    if (length > QUERY_LIMIT) {
+    if (desk && !desk_header) { bad_request(client); return; }
+    if (length > (desk ? DESK_LIMIT : QUERY_LIMIT)) {
         respond(client, "413 Payload Too Large", "{\"error\":\"Shorten your description\"}"); return;
     }
-    char query[QUERY_LIMIT];
+    char query[DESK_LIMIT + 1];
     int received = used - (int)(body - buffer);
     if (received > length) received = length;
     memcpy(query, body, (size_t)received);
@@ -135,7 +161,20 @@ static void handle_client(SOCKET client) {
         if (n <= 0) { bad_request(client); return; }
         received += n;
     }
-    respond_matches(client, query, (size_t)length);
+    if (!desk) { respond_matches(client, query, (size_t)length); return; }
+    query[length] = '\0';
+    if (memchr(query, 0, (size_t)length) ||
+        !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, query, length, NULL, 0)) {
+        bad_request(client); return;
+    }
+    char result[128];
+    switch (store_write(returning, query, result, sizeof result)) {
+        case 200: respond(client, "200 OK", result); break;
+        case 400: respond(client, "400 Bad Request", "{\"error\":\"Check the report fields and found date.\"}"); break;
+        case 404: respond(client, "404 Not Found", "{\"error\":\"No report matches that private receipt.\"}"); break;
+        case 409: respond(client, "409 Conflict", "{\"error\":\"This receipt already belongs to a different report.\"}"); break;
+        default: respond(client, "503 Service Unavailable", "{\"error\":\"Report storage is unavailable. Try again.\"}"); break;
+    }
 }
 
 int main(int argc, char **argv) {
@@ -164,6 +203,11 @@ int main(int argc, char **argv) {
         WSACleanup();
         return EXIT_FAILURE;
     }
+    const char *storage = getenv("FOUNDIT_DB");
+    if (!store_open(storage ? storage : "foundit.sqlite3")) {
+        fprintf(stderr, "Could not open the FoundIt report database.\n");
+        closesocket(server); store_close(); WSACleanup(); return EXIT_FAILURE;
+    }
     printf("FoundIt listening on http://127.0.0.1:%u\n", (unsigned)ntohs(address.sin_port));
     fflush(stdout);
     for (;;) {
@@ -177,6 +221,7 @@ int main(int argc, char **argv) {
         closesocket(client);
     }
     closesocket(server);
+    store_close();
     WSACleanup();
     return EXIT_FAILURE;
 }

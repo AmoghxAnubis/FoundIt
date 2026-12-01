@@ -7,7 +7,7 @@ if errorlevel 1 exit /b 1
 if not defined FOUNDIT_BUILD_DIR set "FOUNDIT_BUILD_DIR=%~dp0build"
 if not exist "%FOUNDIT_BUILD_DIR%" mkdir "%FOUNDIT_BUILD_DIR%"
 pushd "%FOUNDIT_BUILD_DIR%" || exit /b 1
-cl /nologo /std:c11 /W4 /O2 "%~dp0server.c" "%~dp0matcher.c" /Fe:foundit.exe /link Ws2_32.lib
+cl /nologo /std:c11 /W4 /O2 "%~dp0server.c" "%~dp0matcher.c" "%~dp0store.c" /Fe:foundit.exe /link Ws2_32.lib winsqlite3.lib
 set "build_result=%errorlevel%"
 popd
 exit /b %build_result%
