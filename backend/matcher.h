@@ -4,6 +4,7 @@
 #include <stddef.h>
 
 enum { QUERY_LIMIT = 120, MATCH_LIMIT = 3 };
+typedef enum { UNKNOWN_ITEM, NO_REPORTS, UNKNOWN_REFERENCE, RETURNED_REFERENCE } EmptyReason;
 
 typedef struct {
     int id;
@@ -17,6 +18,6 @@ typedef struct {
 } Match;
 
 /* Returns a match count, -1 for invalid input, or -2 for a storage failure. */
-int rank_reports(const char *query, size_t length, Match matches[MATCH_LIMIT], int *item_recognized);
+int rank_reports(const char *query, size_t length, Match matches[MATCH_LIMIT], EmptyReason *empty_reason);
 
 #endif
