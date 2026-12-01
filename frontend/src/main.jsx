@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Icon } from "./Icons";
 import { ReportForm, ReturnForm } from "./Desk";
+import { Staff } from "./Staff";
 import "./styles.css";
 
 const examples = [
@@ -41,6 +42,10 @@ function App() {
   const [error, setError] = useState("");
   const [matches, setMatches] = useState([]);
   const [route, setRoute] = useState(window.location.hash);
+  const [mode, setMode] = useState(null);
+  useEffect(() => {
+    fetch("/desk/mode").then(response => response.json()).then(data => setMode(data.mode)).catch(() => {});
+  }, [route]);
   useEffect(() => {
     const changed = () => { setRoute(window.location.hash); window.scrollTo(0, 0); };
     window.addEventListener("hashchange", changed);
@@ -56,7 +61,7 @@ function App() {
   function invalid(message) {
     setError(message);
     setState("invalid");
-    field.current.focus();
+    field.current?.focus();
   }
 
   async function search(description) {
@@ -89,14 +94,20 @@ function App() {
     }
   }
 
+  function findReport(id) {
+    window.location.hash = "";
+    search("FI-" + id);
+  }
+
   return <>
     <header><div className="container bar">
       <div className="brand"><img src="/foundit.svg" width="30" height="30" alt="" />FoundIt</div>
-      <span className="campus"><Icon name="campus" size={18} />Campus demo</span>
+      <span className="campus"><Icon name="campus" size={18} />{mode === "demo" ? "Campus demo" : "Campus lost property"}</span>
     </div></header>
     <main className="container">
-      {route === "#report" ? <ReportForm onFind={id => { window.location.hash = ""; search("FI-" + id); }} /> :
-       route === "#return" ? <ReturnForm /> : <>
+      {route === "#staff" || (mode === "pilot" && ["#report", "#return"].includes(route)) ? <Staff onFind={findReport} /> :
+       mode === "demo" && route === "#report" ? <ReportForm onFind={findReport} /> :
+       mode === "demo" && route === "#return" ? <ReturnForm /> : <>
       <h1>Find a lost item.</h1>
       <p className="intro">Describe it and where you last saw it, or enter a report reference.</p>
       <form onSubmit={event => { event.preventDefault(); search(query); }}>
@@ -112,12 +123,12 @@ function App() {
         </div>
         {error && <p id="validation" className="validation">{error}</p>}
       </form>
-      <div className="examples" role="group" aria-label="Example searches">
+      {mode === "demo" && <div className="examples" role="group" aria-label="Example searches">
         {examples.map(([long, short, text, icon]) =>
           <button key={text} disabled={loading} onClick={() => search(text)}>
             <Icon name={icon} size={16} /><span className="wide">{long}</span><span className="narrow">{short}</span>
           </button>)}
-      </div>
+      </div>}
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {feedback ? feedback.join(" ") : { loading: "Searching…", results: count, invalid: error, unavailable: "Search is unavailable" }[state]}
       </div>
@@ -130,7 +141,8 @@ function App() {
       {state === "unavailable" && <section className="feedback"><h2>Search is unavailable</h2>
         <button className="retry" onClick={() => search(submitted.current)}>Retry</button></section>}
       <nav className="desk-links" aria-label="Found property">
-        <a href="#report">Report a found item</a><a href="#return">Record a return</a>
+        {mode === "demo" ? <><a href="#report">Report a found item</a><a href="#return">Record a return</a></> :
+          <a href="#staff">Pickup desk staff</a>}
       </nav>
       </>}
     </main>
