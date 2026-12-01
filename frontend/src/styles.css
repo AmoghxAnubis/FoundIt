@@ -85,6 +85,11 @@ h3 { font-size: 1.0625rem; line-height: 1.375rem; letter-spacing: -.015em; }
 .desk-actions .retry { margin: 0; }
 .receipt .controls .retry { margin: 0; white-space: nowrap; }
 .handover { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.reference-filter { margin: 18px 0 0; }
+.reference-filter button { margin: 0; white-space: nowrap; }
+.inventory-status { margin: 14px 0; color: var(--muted); }
+.inventory-status:empty { margin: 14px 0 0; }
+button[aria-pressed="true"] { border-color: var(--blue); color: var(--blue); background: #eaf3ff; }
 .card-content h3 { overflow-wrap: anywhere; }
 @media (max-width: 599px) {
   .container { width: calc(100% - 32px); }
