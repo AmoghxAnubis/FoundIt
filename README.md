@@ -63,4 +63,4 @@ After installing frontend dependencies, run this command from the project root. 
 npm.cmd --prefix frontend test
 ```
 
-The suite builds a temporary C executable and starts its own C and Vite servers on available loopback ports. It checks ranking, UTF-8 limits, the 375-pixel search screen, and return handling across restarts. It also verifies that the pilot inventory and desk actions require a staff key and that a pilot database refuses to open without one.
+The suite builds a temporary C executable and starts its own C and Vite servers on available loopback ports. It checks ranking, UTF-8 limits, the 375-pixel search screen, and return handling across restarts. It also verifies that the pilot inventory and desk actions require a staff key and that a pilot database refuses to open without one. 
