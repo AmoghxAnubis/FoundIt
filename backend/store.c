@@ -26,6 +26,20 @@ int store_open(const char *path) {
 
 void store_close(void) { sqlite3_close(db); }
 
+/* A pilot database always requires a key, including after a restart. */
+int store_require_staff(int configured) {
+    if (sqlite3_exec(db, "CREATE TABLE IF NOT EXISTS pilot_mode (enabled INTEGER PRIMARY KEY CHECK(enabled=1))",
+        NULL, NULL, NULL) != SQLITE_OK) return -1;
+    if (configured) {
+        return sqlite3_exec(db, "INSERT OR IGNORE INTO pilot_mode VALUES(1)", NULL, NULL, NULL) == SQLITE_OK ? 1 : -1;
+    }
+    sqlite3_stmt *statement;
+    if (sqlite3_prepare_v2(db, "SELECT enabled FROM pilot_mode", -1, &statement, NULL) != SQLITE_OK) return -1;
+    int step = sqlite3_step(statement);
+    sqlite3_finalize(statement);
+    return step == SQLITE_ROW ? 1 : (step == SQLITE_DONE ? 0 : -1);
+}
+
 int store_is_returned(const char *reference) {
     sqlite3_stmt *s;
     const char *sql = "SELECT returned FROM reports WHERE id=CAST(substr(?1,4) AS INTEGER)-10 "
@@ -128,6 +142,16 @@ int store_request(DeskAction action, const char *body, char *json, size_t capaci
     if (action == RECORD_RETURN) sql = "UPDATE reports SET returned=1 WHERE receipt=json_extract(?1,'$.receipt') RETURNING id+10";
     if (action == CHECK_RECEIPT) sql = "SELECT json_object('id',id+10,'title',title,'pickupDesk',pickup_desk,'returned',returned) "
                                        "FROM reports WHERE receipt=json_extract(?1,'$.receipt')";
+    if (action == RETURN_BY_ID) sql = "UPDATE reports SET returned=1 WHERE json_type(?1,'$.id')='integer' "
+                                      "AND id=json_extract(?1,'$.id')-10 RETURNING id+10";
+    if (action == LIST_INVENTORY) sql =
+        "SELECT json_object('reports', json_group_array(json_object("
+        "'id',id+10,'title',title,'location',location,'foundDate',found_date,'pickupDesk',pickup_desk,'returned',returned))) "
+        "FROM (SELECT * FROM reports WHERE (json_extract(?1,'$.reference') IS NOT NULL "
+        "OR returned=(json_extract(?1,'$.status')='returned')) "
+        "AND id<coalesce(json_extract(?1,'$.before')-10,9223372036854775807) "
+        "AND (json_extract(?1,'$.reference') IS NULL OR id=json_extract(?1,'$.reference')-10) "
+        "ORDER BY id DESC LIMIT 20)";
     if (sqlite3_prepare_v2(db, "SELECT json_valid(?1)", -1, &s, NULL) != SQLITE_OK) return 500;
     sqlite3_bind_text(s, 1, body, -1, SQLITE_STATIC);
     int valid = sqlite3_step(s) == SQLITE_ROW && sqlite3_column_int(s, 0);
@@ -139,10 +163,13 @@ int store_request(DeskAction action, const char *body, char *json, size_t capaci
     int rc = sqlite3_step(s);
     int status = 500;
     if (rc == SQLITE_ROW) {
-        if (action == CHECK_RECEIPT) {
-            snprintf(json, capacity, "%s", sqlite3_column_text(s, 0));
-            status = 200;
-        } else if (action == RECORD_RETURN) {
+        if (action == CHECK_RECEIPT || action == LIST_INVENTORY) {
+            const char *result = (const char *)sqlite3_column_text(s, 0);
+            if (result && strlen(result) < capacity) {
+                memcpy(json, result, strlen(result) + 1);
+                status = 200;
+            }
+        } else if (action == RECORD_RETURN || action == RETURN_BY_ID) {
             snprintf(json, capacity, "{\"id\":%d,\"returned\":true}", sqlite3_column_int(s, 0));
             status = 200;
         } else status = record_report(s, json, capacity);
