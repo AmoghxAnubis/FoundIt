@@ -7,13 +7,15 @@ const today = () => {
 };
 const blank = () => ({ title: "", category: "", color: "", location: "", foundDate: today(), pickupDesk: "" });
 
-async function write(path, data) {
+export async function writeDesk(path, data, staffKey) {
+  const headers = { "Content-Type": "application/json", "X-FoundIt-Action": "desk" };
+  if (staffKey) headers["X-FoundIt-Staff"] = staffKey;
   const response = await fetch("/desk/" + path, {
-    method: "POST", headers: { "Content-Type": "application/json", "X-FoundIt-Action": "desk" },
+    method: "POST", headers,
     body: JSON.stringify(data)
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok || !result.id) throw new Error(result.error || "The desk service is unavailable. Try again.");
+  if (!response.ok) throw new Error(result.error || "The desk service is unavailable. Try again.");
   return result;
 }
 
@@ -32,8 +34,8 @@ function saveSession(data) {
   try { sessionStorage.setItem(sessionKey, JSON.stringify(data)); } catch { /* Receipt can still be copied manually. */ }
 }
 
-export function ReportForm({ onFind }) {
-  const [saved] = useState(readSession);
+export function ReportForm({ onFind, staffKey, onBack }) {
+  const [saved] = useState(() => staffKey ? {} : readSession());
   const [fields, setFields] = useState(saved.fields || blank);
   const [receipt, setReceipt] = useState(saved.receipt || "");
   const [record, setRecord] = useState(saved.record || null);
@@ -64,32 +66,35 @@ export function ReportForm({ onFind }) {
       setError("Use a short item title of up to 96 UTF-8 bytes."); return;
     }
     const code = receipt || crypto.randomUUID();
-    setReceipt(code); saveSession({ fields, receipt: code });
+    setReceipt(code);
+    if (!staffKey) saveSession({ fields, receipt: code });
     pending.current = true; setBusy(true); setError("");
     try {
-      const result = await write("report", { ...fields, title: fields.title.trim(), receipt: code });
-      setRecord(result); saveSession({ fields, receipt: code, record: result });
+      const result = await writeDesk("report", { ...fields, title: fields.title.trim(), receipt: code }, staffKey);
+      setRecord(result);
+      if (!staffKey) saveSession({ fields, receipt: code, record: result });
     } catch (e) { setError(e.message); }
     finally { pending.current = false; setBusy(false); }
   }
 
-  return <><a className="back" href="#">Back to search</a>
+  return <>{onBack ? <button className="retry back" onClick={onBack}>Back to inventory</button> : <a className="back" href="#">Back to search</a>}
     {record ? <section className="receipt">
       <h1>{record.returned ? "Return recorded." : "Report recorded."}</h1>
       <p className="intro">{fields.title} · FI-{record.id}</p>
       <dl className="report-details"><div><dt>Pick up at</dt><dd>{fields.pickupDesk}</dd></div></dl>
-      <label htmlFor="private-copy">Private return receipt</label>
+      {!staffKey && <><label htmlFor="private-copy">Private return receipt</label>
       <div className="controls"><input id="private-copy" value={receipt} readOnly onFocus={e => e.target.select()} />
         <button className="retry" onClick={async () => {
           try { await navigator.clipboard.writeText(receipt); setCopied(true); }
           catch { document.getElementById("private-copy").focus(); }
         }}>{copied ? "Copied" : "Copy receipt"}</button></div>
-      <p>Save this code for the desk holding the item. Anyone with it can close the report after handover.</p>
+      <p>Save this code for the desk holding the item. Anyone with it can close the report after handover.</p></>}
       <div className="desk-actions"><button className="primary" onClick={() => onFind(record.id)}>Find this report</button>
-        <button className="retry" onClick={() => { saveSession({}); setFields(blank()); setReceipt(""); setRecord(null); setError(""); setCopied(false); }}>Report another item</button></div>
+        <button className="retry" onClick={() => { if (!staffKey) saveSession({}); setFields(blank()); setReceipt(""); setRecord(null); setError(""); setCopied(false); }}>Report another item</button></div>
     </section> : <>
       <h1>Report a found item.</h1>
-      <p className="intro">After leaving the item at a pickup desk, record where you found it and where its owner can collect it.</p>
+      <p className="intro">{staffKey ? "Record an item the desk has received so its owner can find and collect it." :
+        "After leaving the item at a pickup desk, record where you found it and where its owner can collect it."}</p>
       {options ? <form className="desk-form" onSubmit={submit}>
         <fieldset disabled={busy}><div className="span-two"><label htmlFor="title">Public item title</label>
           <input id="title" name="title" value={fields.title} onChange={change} placeholder="e.g. Blue canvas backpack" maxLength={96} required aria-describedby="title-help" />
@@ -117,7 +122,7 @@ export function ReturnForm() {
     e.preventDefault(); if (busy) return;
     setBusy(true); setError("");
     try {
-      const result = await write(item ? "return" : "receipt", { receipt: receipt.trim().toLowerCase() });
+      const result = await writeDesk(item ? "return" : "receipt", { receipt: receipt.trim().toLowerCase() });
       if (result.returned) {
         setReturned(result.id);
         if (readSession().record?.id === result.id) saveSession({});
