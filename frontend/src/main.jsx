@@ -11,7 +11,9 @@ const examples = [
 ];
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 const emptyFeedback = {
-  missingItem: ["What did you lose?", "Try an item name such as earbuds, keys, or a wallet. You can keep the color and location in your description."],
+  item_unrecognized: ["What did you lose?", "Try an item name such as earbuds, keys, or a wallet. You can keep the color and location in your description."],
+  returned: ["This item has been returned", "The pickup desk has closed this report."],
+  unknown_reference: ["Reference not found", "Check the FI number on the report, or search using an item description."],
   empty: ["No matches found", "There are no available reports matching this search. If the item was lost recently, check with the nearest pickup desk."]
 };
 
@@ -79,7 +81,7 @@ function App() {
       if (!Array.isArray(data.matches)) throw new Error("Invalid response");
       setMatches(data.matches);
       if (data.matches.length) setState("results");
-      else setState(data.emptyReason === "item_unrecognized" ? "missingItem" : "empty");
+      else setState(Object.hasOwn(emptyFeedback, data.emptyReason) ? data.emptyReason : "empty");
     } catch {
       setState("unavailable");
     } finally {
