@@ -1,6 +1,7 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Icon } from "./Icons";
+import { ReportForm, ReturnForm } from "./Desk";
 import "./styles.css";
 
 const examples = [
@@ -8,17 +9,17 @@ const examples = [
   ["Earbuds near library", "Library", "black earbuds near library", "earbuds"],
   ["Bottle near gym", "Bottle near gym", "blue water bottle near gym", "bottle"]
 ];
-const reportIcons = ["earbuds", "earbuds", "bottle", "bottle", "umbrella", "calculator", "charger", "keys", "wallet", "notebook"];
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 const emptyFeedback = {
   missingItem: ["What did you lose?", "Try an item name such as earbuds, keys, or a wallet. You can keep the color and location in your description."],
-  empty: ["No matches found", "There are no matching reports in the campus demo for this item."]
+  empty: ["No matches found", "There are no available reports matching this search. If the item was lost recently, check with the nearest pickup desk."]
 };
 
 function ResultCard({ match }) {
   return <li className="card">
-    <div className="item-icon"><Icon name={reportIcons[match.id - 1]} size={26} /></div>
+    <div className="item-icon"><Icon name={match.category === "water bottle" ? "bottle" : match.category} size={26} /></div>
     <div className="card-content">
+      <div className="report-id">FI-{match.id}{match.sample && " · Sample report"}</div>
       <h3>{match.title}</h3>
       <p className="location"><Icon name="pin" size={15} />Found at {match.location}</p>
       <ul className="tags" aria-label="Matching details">{match.reasons.map(reason =>
@@ -27,6 +28,7 @@ function ResultCard({ match }) {
         <div><dt>Found on</dt><dd><time dateTime={match.foundDate}>{dateFormat.format(new Date(match.foundDate))}</time></dd></div>
         <div><dt>Pick up at</dt><dd>{match.pickupDesk}</dd></div>
       </dl>}
+      {!match.sample && <p className="pickup-note">At the desk, give reference FI-{match.id} and describe a detail only the owner would know.</p>}
     </div>
   </li>;
 }
@@ -36,6 +38,12 @@ function App() {
   const [state, setState] = useState("start");
   const [error, setError] = useState("");
   const [matches, setMatches] = useState([]);
+  const [route, setRoute] = useState(window.location.hash);
+  useEffect(() => {
+    const changed = () => { setRoute(window.location.hash); window.scrollTo(0, 0); };
+    window.addEventListener("hashchange", changed);
+    return () => window.removeEventListener("hashchange", changed);
+  }, []);
   const field = useRef(null);
   const pending = useRef(false);
   const submitted = useRef("");
@@ -85,8 +93,10 @@ function App() {
       <span className="campus"><Icon name="campus" size={18} />Campus demo</span>
     </div></header>
     <main className="container">
+      {route === "#report" ? <ReportForm onFind={id => { window.location.hash = ""; search("FI-" + id); }} /> :
+       route === "#return" ? <ReturnForm /> : <>
       <h1>Find a lost item.</h1>
-      <p className="intro">Describe it and where you last saw it.</p>
+      <p className="intro">Describe it and where you last saw it, or enter a report reference.</p>
       <form onSubmit={event => { event.preventDefault(); search(query); }}>
         <label htmlFor="description">Item description</label>
         <div className="controls">
@@ -117,6 +127,10 @@ function App() {
       {feedback && <section className="feedback"><h2>{feedback[0]}</h2><p>{feedback[1]}</p></section>}
       {state === "unavailable" && <section className="feedback"><h2>Search is unavailable</h2>
         <button className="retry" onClick={() => search(submitted.current)}>Retry</button></section>}
+      <nav className="desk-links" aria-label="Found property">
+        <a href="#report">Report a found item</a><a href="#return">Record a return</a>
+      </nav>
+      </>}
     </main>
   </>;
 }
