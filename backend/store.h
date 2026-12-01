@@ -7,7 +7,9 @@ int store_open(const char *path);
 void store_close(void);
 const char *store_options(void);
 int store_visit(void (*visit)(const Report *, void *), void *context);
+int store_is_returned(const char *reference);
 /* Writes a JSON response and returns its HTTP status. */
-int store_write(int returning, const char *body, char *json, size_t capacity);
+typedef enum { CREATE_REPORT, CHECK_RECEIPT, RECORD_RETURN } DeskAction;
+int store_request(DeskAction action, const char *body, char *json, size_t capacity);
 
 #endif
