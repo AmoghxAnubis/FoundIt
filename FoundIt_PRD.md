@@ -4,6 +4,8 @@ FoundIt helps students find campus lost-property reports from a short descriptio
 
 ## The user experience
 
+The desk workflow adds persistent reports alongside the ten fictional samples. A finder records an item after dropping it at a desk. The submission provides a public FI reference for lookup and a private receipt for closing the report. The desk checks a distinguishing detail at pickup, previews the receipt's item, then records the return. Looking up a closed FI reference shows the returned status.
+
 A student types what they lost and where they last saw it. FoundIt returns up to three possible matches and explains which details line up. The evaluator can run three example searches from the same screen.
 
 ## MVP requirements
@@ -21,6 +23,8 @@ A student types what they lost and where they last saw it. FoundIt returns up to
 2. Include a report when its item category matches a recognized query term.
 3. Add 5 points for the item category, 3 for location, and 2 for color. Count each field once.
 4. Sort by score descending, then by numeric report ID ascending. Return the first three.
+
+Rank active submitted reports first. Use the labeled sample catalog only when no active submitted report matches. A public FI reference looks up one report directly.
 
 Singular and plural forms use explicit aliases, including `key` and `keys`, `earbud` and `earbuds`, and both spellings of gray. Found dates and pickup desks help students tell reports apart after ranking.
 
@@ -88,6 +92,8 @@ HTTP `200 OK`
 | `200` | Return a `matches` array. When it is empty, include `emptyReason`. Use `item_unrecognized` when the description has no recognized item term, or `no_reports` when it names a recognized item with no report. |
 | `400` | A query with no ASCII letter or digit is invalid. Return an `error` string field. |
 | `413` | A body over 120 bytes is too large. Return an `error` string field. |
+
+Exact-reference lookups can also return an empty array with `emptyReason` set to `returned` or `unknown_reference`. The desk API exposes form choices at `GET /desk/options` and accepts JSON at `POST /desk/report`, `POST /desk/receipt`, and `POST /desk/return`. Desk requests use the `X-FoundIt-Action: desk` header. Repeating an identical submission with its private receipt returns the original report. Repeating a return leaves it closed.
 
 ## Build order
 
