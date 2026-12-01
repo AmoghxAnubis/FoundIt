@@ -86,28 +86,35 @@ static void consider(const Report *r, void *context) {
     ranking->best[pos] = candidate;
 }
 
-int rank_reports(const char *query, size_t length, Match matches[MATCH_LIMIT], int *item_recognized) {
+int rank_reports(const char *query, size_t length, Match matches[MATCH_LIMIT], EmptyReason *empty_reason) {
     char normalized[QUERY_LIMIT + 1];
     Ranking ranking = {normalized, matches, 0};
-    *item_recognized = 0;
+    *empty_reason = UNKNOWN_ITEM;
     if (length > QUERY_LIMIT || !normalize(query, length, normalized)) return -1;
 
     size_t end = strlen(normalized);
     if (end && normalized[end-1] == ' ') normalized[end-1] = '\0';
-    for (size_t i = 0; i < sizeof reports / sizeof reports[0]; ++i) consider(&reports[i], &ranking);
     if (!store_visit(consider, &ranking)) return -2;
     if (!ranking.count) {
-        if (strncmp(normalized, "fi ", 3) == 0) *item_recognized = 1;
+        for (size_t i = 0; i < sizeof reports / sizeof reports[0]; ++i) consider(&reports[i], &ranking);
+    }
+    if (!ranking.count) {
+        if (strncmp(normalized, "fi ", 3) == 0 && normalized[3] &&
+            strspn(normalized + 3, "0123456789") == strlen(normalized + 3)) {
+            int returned = store_is_returned(normalized);
+            if (returned < 0) return -2;
+            *empty_reason = returned ? RETURNED_REFERENCE : UNKNOWN_REFERENCE;
+            return 0;
+        }
         /* Common campus items that have no report in the demo catalog. */
         static const char *const unreported[] = {"skateboard", "laptop", "backpack", "phone"};
         for (size_t i = 0; i < sizeof unreported / sizeof unreported[0]; ++i) {
             if (matches_term(normalized, unreported[i])) {
-                *item_recognized = 1;
+                *empty_reason = NO_REPORTS;
                 break;
             }
         }
         return 0;
     }
-    *item_recognized = 1;
     return ranking.count;
 }

@@ -65,6 +65,8 @@ Below the match tags, show **Found on** and **Pick up at** with a readable date 
 
 ## Keyboard and feedback
 
+The search screen also links to **Report a found item** and **Record a return**. Result cards show a public FI reference and identify sample data. The intake confirmation includes a copyable private receipt. The return form previews the item and pickup desk before asking the desk to confirm handover.
+
 - Use native controls and submit the form with Enter.
 - Give interactive elements a visible 2 px blue focus outline with a 2 px offset.
 - Associate inline errors with the input. Announce loading, result count, and errors through a polite live region.
