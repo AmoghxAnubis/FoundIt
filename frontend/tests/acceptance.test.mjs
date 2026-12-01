@@ -16,10 +16,12 @@ const backend = fileURLToPath(new URL("../../backend/", import.meta.url));
 const frontend = fileURLToPath(new URL("../", import.meta.url));
 let buildDir, server, api, vite, site, browser;
 
-async function startBackend(port) {
+async function startBackend(port, staffKey) {
+  const env = { ...process.env, FOUNDIT_DB: path.join(buildDir, "test.sqlite3") };
+  delete env.FOUNDIT_STAFF_KEY;
+  if (staffKey) env.FOUNDIT_STAFF_KEY = staffKey;
   server = spawn(path.join(buildDir, "foundit.exe"), ["--port", String(port)], {
-    windowsHide: true, stdio: ["ignore", "pipe", "inherit"],
-    env: { ...process.env, FOUNDIT_DB: path.join(buildDir, "test.sqlite3") }
+    windowsHide: true, stdio: ["ignore", "pipe", staffKey === "" ? "ignore" : "inherit"], env
   });
   let output = "";
   return new Promise((resolve, reject) => {
@@ -247,4 +249,68 @@ test("desk handover survives a restart and closes a report from a different brow
   await page.getByRole("heading", { name: "This item has been returned" }).waitFor();
   assert.equal((await (await search("earbuds library")).json()).matches.every(m => m.sample), true);
   await page.close(); await deskPage.close();
+});
+
+test("pilot desk requires a key, preserves existing reports, and separates inventory from public search", async () => {
+  const item = {
+    title: "Blue pilot backpack", category: "backpack", color: "blue", location: "Library",
+    pickupDesk: "Library circulation desk", foundDate: "2026-11-25", receipt: randomUUID()
+  };
+  const original = await (await desk("report", item)).json();
+  const port = new URL(api).port;
+  const staffKey = randomUUID().replaceAll("-", "");
+  const headers = { "X-FoundIt-Action": "desk", "X-FoundIt-Staff": staffKey };
+  await stopBackend();
+  await startBackend(port, staffKey);
+  for (const [endpoint, body] of [
+    ["inventory", { status: "available" }], ["report", item], ["return", { receipt: item.receipt }],
+    ["receipt", { receipt: item.receipt }], ["return-by-id", { id: original.id }]
+  ]) {
+    assert.equal((await desk(endpoint, body)).status, 403);
+  }
+  assert.deepEqual((await (await search("black earbuds near library")).json()).matches, []);
+  assert.deepEqual((await (await search("FI-1")).json()).matches, []);
+  const inventory = await (await desk("inventory", { status: "available" }, headers)).json();
+  assert.equal(inventory.reports[0].id, original.id);
+  assert.ok(!JSON.stringify(inventory).includes(item.receipt));
+
+  const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
+  await page.goto(site);
+  await page.getByRole("link", { name: "Pickup desk staff" }).click();
+  await page.getByLabel("Staff access key").fill("incorrect");
+  await page.getByRole("button", { name: "Open inventory" }).click();
+  await page.getByRole("alert").getByText("Enter a valid staff access key.").waitFor();
+  await page.getByLabel("Staff access key").fill(staffKey);
+  await page.getByRole("button", { name: "Open inventory" }).click();
+  await page.getByRole("heading", { name: item.title }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.getByRole("button", { name: "Record return" }).click();
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Confirm return" }).click();
+  await page.getByRole("status").getByText(`Return recorded for FI-${original.id}.`).waitFor();
+  await page.getByRole("button", { name: "Returned", exact: true }).click();
+  await page.getByRole("heading", { name: item.title }).waitFor();
+  assert.equal((await (await search("FI-" + original.id)).json()).emptyReason, "returned");
+  await page.getByLabel("Report reference").fill("FI-" + original.id);
+  await page.getByRole("button", { name: "Find reference" }).click();
+  await page.getByRole("heading", { name: item.title }).waitFor();
+  await page.getByRole("button", { name: "Report a found item" }).click();
+  await page.getByLabel("Public item title").fill("Pilot green umbrella");
+  await page.getByLabel("Item category").selectOption("umbrella");
+  await page.getByLabel("Color", { exact: true }).selectOption("green");
+  await page.getByLabel("Found location").selectOption("Library");
+  await page.getByLabel("Found date").fill("2026-11-25");
+  await page.getByLabel("Pickup desk").selectOption("Library circulation desk");
+  await page.getByRole("button", { name: "Save report" }).click();
+  await page.getByRole("heading", { name: "Report recorded." }).waitFor();
+  assert.equal(await page.getByLabel("Private return receipt").count(), 0);
+  await page.getByRole("button", { name: "Back to inventory" }).click();
+  await page.getByRole("heading", { name: "Pilot green umbrella" }).waitFor();
+  await page.getByRole("button", { name: "Lock desk" }).click();
+  await page.getByLabel("Staff access key").waitFor();
+  await page.close();
+  await stopBackend();
+  await assert.rejects(startBackend(port, ""), /exited with code 1/);
+  await startBackend(port, staffKey);
+  assert.equal((await (await search("FI-" + original.id)).json()).emptyReason, "returned");
 });
