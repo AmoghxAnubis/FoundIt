@@ -8,6 +8,7 @@
 #include "store.h"
 
 enum { DESK_LIMIT = 2048 };
+static const char *staff_key;
 
 static int send_all(SOCKET client, const char *data, int remaining) {
     while (remaining > 0) {
@@ -24,7 +25,7 @@ static void respond(SOCKET client, const char *status, const char *json) {
     int size = (int)strlen(json);
     int n = snprintf(header, sizeof header,
         "HTTP/1.1 %s\r\nContent-Type: application/json; charset=utf-8\r\n"
-        "Content-Length: %d\r\nConnection: close\r\n\r\n", status, size);
+        "Cache-Control: no-store\r\nContent-Length: %d\r\nConnection: close\r\n\r\n", status, size);
     if (send_all(client, header, n)) send_all(client, json, size);
 }
 
@@ -35,7 +36,7 @@ static void bad_request(SOCKET client) {
 static void respond_matches(SOCKET client, const char *query, size_t length) {
     Match matches[MATCH_LIMIT];
     EmptyReason empty_reason;
-    int count = rank_reports(query, length, matches, &empty_reason);
+    int count = rank_reports(query, length, matches, &empty_reason, staff_key == NULL);
     if (count == -2) {
         respond(client, "503 Service Unavailable", "{\"error\":\"Report storage is unavailable\"}");
         return;
@@ -93,6 +94,14 @@ static int parse_length(const char *value) {
     return *value ? -1 : length;
 }
 
+static int check_staff_key(const char *value) {
+    value += strspn(value, " \t");
+    if (!staff_key || strlen(value) != strlen(staff_key)) return 0;
+    unsigned char difference = 0;
+    for (size_t i = 0; staff_key[i]; ++i) difference |= (unsigned char)(staff_key[i] ^ value[i]);
+    return difference == 0;
+}
+
 static void handle_client(SOCKET client) {
     char buffer[8193] = {0};
     int used = 0;
@@ -119,9 +128,15 @@ static void handle_client(SOCKET client) {
     if (!strcmp(method, "GET") && !strcmp(path, "/desk/options")) {
         respond(client, "200 OK", store_options()); return;
     }
+    if (!strcmp(method, "GET") && !strcmp(path, "/desk/mode")) {
+        respond(client, "200 OK", staff_key ? "{\"mode\":\"pilot\"}" : "{\"mode\":\"demo\"}");
+        return;
+    }
     DeskAction action = CREATE_REPORT;
     if (!strcmp(path, "/desk/return")) action = RECORD_RETURN;
     if (!strcmp(path, "/desk/receipt")) action = CHECK_RECEIPT;
+    if (!strcmp(path, "/desk/inventory")) action = LIST_INVENTORY;
+    if (!strcmp(path, "/desk/return-by-id")) action = RETURN_BY_ID;
     int desk = action != CREATE_REPORT || strcmp(path, "/desk/report") == 0;
     if (!desk && strcmp(path, "/match")) {
         respond(client, "404 Not Found", "{\"error\":\"Unknown endpoint\"}"); return;
@@ -131,6 +146,7 @@ static void handle_client(SOCKET client) {
     }
     int length = -1;
     int desk_header = 0;
+    int staff_authorized = 0;
     for (line += 2; line < body - 2;) {
         char *end = strstr(line, "\r\n");
         *end = '\0';
@@ -145,6 +161,8 @@ static void handle_client(SOCKET client) {
             const char *value = colon + 1;
             value += strspn(value, " \t");
             desk_header = strcmp(value, "desk") == 0;
+        } else if (_stricmp(line, "X-FoundIt-Staff") == 0) {
+            staff_authorized = check_staff_key(colon + 1);
         } else if (_stricmp(line, "Transfer-Encoding") == 0) {
             bad_request(client); return;
         }
@@ -152,6 +170,10 @@ static void handle_client(SOCKET client) {
     }
     if (length < 0) { bad_request(client); return; }
     if (desk && !desk_header) { bad_request(client); return; }
+    if (desk && (staff_key || action == LIST_INVENTORY || action == RETURN_BY_ID) && !staff_authorized) {
+        respond(client, "403 Forbidden", "{\"error\":\"Enter a valid staff access key.\"}");
+        return;
+    }
     if (length > (desk ? DESK_LIMIT : QUERY_LIMIT)) {
         respond(client, "413 Payload Too Large", "{\"error\":\"Shorten your description\"}"); return;
     }
@@ -170,17 +192,27 @@ static void handle_client(SOCKET client) {
         !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, query, length, NULL, 0)) {
         bad_request(client); return;
     }
-    char result[512];
+    char result[16384];
     switch (store_request(action, query, result, sizeof result)) {
         case 200: respond(client, "200 OK", result); break;
         case 400: respond(client, "400 Bad Request", "{\"error\":\"Check the report fields and found date.\"}"); break;
-        case 404: respond(client, "404 Not Found", "{\"error\":\"No report matches that private receipt.\"}"); break;
+        case 404: respond(client, "404 Not Found", action == RETURN_BY_ID
+            ? "{\"error\":\"No report has that reference.\"}" : "{\"error\":\"No report matches that private receipt.\"}"); break;
         case 409: respond(client, "409 Conflict", "{\"error\":\"This receipt already belongs to a different report.\"}"); break;
         default: respond(client, "503 Service Unavailable", "{\"error\":\"Report storage is unavailable. Try again.\"}"); break;
     }
 }
 
 int main(int argc, char **argv) {
+    char key_buffer[129];
+    size_t key_size;
+    if (getenv_s(&key_size, key_buffer, sizeof key_buffer, "FOUNDIT_STAFF_KEY") != 0 ||
+        (key_size && (key_size < 33 ||
+        strspn(key_buffer, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != key_size - 1))) {
+        fputs("FOUNDIT_STAFF_KEY must contain 32 to 128 letters, digits, underscores or hyphens.\n", stderr);
+        return EXIT_FAILURE;
+    }
+    staff_key = key_size ? key_buffer : NULL;
     int port = 8080;
     if (argc == 3 && strcmp(argv[1], "--port") == 0) {
         char *end;
@@ -206,9 +238,19 @@ int main(int argc, char **argv) {
         WSACleanup();
         return EXIT_FAILURE;
     }
-    const char *storage = getenv("FOUNDIT_DB");
-    if (!store_open(storage ? storage : "foundit.sqlite3")) {
+    char *storage = NULL;
+    size_t storage_size;
+    int opened = _dupenv_s(&storage, &storage_size, "FOUNDIT_DB") == 0 &&
+        store_open(storage ? storage : "foundit.sqlite3");
+    free(storage);
+    if (!opened) {
         fprintf(stderr, "Could not open the FoundIt report database.\n");
+        closesocket(server); store_close(); WSACleanup(); return EXIT_FAILURE;
+    }
+    int requires_staff = store_require_staff(staff_key != NULL);
+    if (requires_staff < 0 || (requires_staff && !staff_key)) {
+        fputs(requires_staff < 0 ? "Could not read or set the database mode.\n"
+            : "This pilot database requires FOUNDIT_STAFF_KEY.\n", stderr);
         closesocket(server); store_close(); WSACleanup(); return EXIT_FAILURE;
     }
     printf("FoundIt listening on http://127.0.0.1:%u\n", (unsigned)ntohs(address.sin_port));
