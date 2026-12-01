@@ -3,6 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import net from "node:net";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -17,7 +18,8 @@ let buildDir, server, api, vite, site, browser;
 
 async function startBackend(port) {
   server = spawn(path.join(buildDir, "foundit.exe"), ["--port", String(port)], {
-    windowsHide: true, stdio: ["ignore", "pipe", "inherit"]
+    windowsHide: true, stdio: ["ignore", "pipe", "inherit"],
+    env: { ...process.env, FOUNDIT_DB: path.join(buildDir, "test.sqlite3") }
   });
   let output = "";
   return new Promise((resolve, reject) => {
@@ -50,7 +52,7 @@ before(async () => {
   api = await startBackend(0);
   vite = await createServer({
     root: frontend, cacheDir: path.join(buildDir, "vite-cache"), logLevel: "silent",
-    server: { port: 5174, strictPort: false, host: "127.0.0.1", proxy: { "/match": api }, hmr: false }
+    server: { port: 5174, strictPort: false, host: "127.0.0.1", proxy: { "/match": api, "/desk": api }, hmr: false }
   });
   await vite.listen();
   site = "http://127.0.0.1:" + vite.httpServer.address().port;
@@ -171,4 +173,78 @@ test("mobile search, guidance, validation, and recovery after an outage", async 
   await page.getByRole("button", { name: "Retry" }).click();
   await first.getByRole("heading", { name: "Black earbuds case" }).waitFor();
   await first.getByText("Library circulation desk").waitFor();
+});
+
+function desk(path, body, headers = { "X-FoundIt-Action": "desk" }) {
+  return fetch(site + "/desk/" + path, {
+    method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body)
+  });
+}
+
+test("intake validates fields, deduplicates retries, and keeps the return receipt private", async () => {
+  const report = {
+    title: 'Navy "Campus" backpack', category: "backpack", color: "blue", location: "Library",
+    pickupDesk: "Gym reception", foundDate: "2026-11-25", receipt: randomUUID()
+  };
+  for (const fields of [{ title: " " }, { title: "é".repeat(49) }, { category: "unknown" },
+    { color: "bluish" }, { location: "unknown" }, { pickupDesk: "" }, { foundDate: "2026-02-30" },
+    { foundDate: "2099-12-31" }, { receipt: "FI-11" }]) {
+    assert.equal((await desk("report", { ...report, ...fields })).status, 400);
+  }
+  assert.equal((await desk("report", report, {})).status, 400);
+  const [first, replay] = await Promise.all([desk("report", report), desk("report", report)]);
+  assert.equal(first.status, 200); assert.equal(replay.status, 200);
+  const result = await first.json();
+  assert.deepEqual(await replay.json(), result);
+  assert.equal((await desk("report", { ...report, title: "Another backpack" })).status, 409);
+  const found = await (await search("blue backpacks library")).json();
+  assert.deepEqual(found.matches.map(m => m.id), [result.id]);
+  assert.equal(found.matches[0].score, 10);
+  assert.equal(found.matches[0].title, report.title);
+  assert.ok(!JSON.stringify(found).includes(report.receipt));
+  assert.equal((await desk("return", { receipt: "FI-" + result.id })).status, 404);
+  for (let i = 0; i < 2; i++) assert.equal((await desk("return", report)).status, 200);
+  assert.deepEqual((await (await search("FI-" + result.id)).json()).matches, []);
+  assert.equal((await (await desk("report", report)).json()).returned, true);
+});
+
+test("desk handover survives a restart and closes a report from a different browser session", async () => {
+  browser ??= await chromium.launch({ channel: "msedge" });
+  const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
+  await page.goto(site);
+  await page.getByRole("link", { name: "Report a found item" }).click();
+  await page.getByLabel("Public item title").fill("Black earbuds in a green sleeve");
+  await page.getByLabel("Item category").selectOption("earbuds");
+  await page.getByLabel("Color", { exact: true }).selectOption("black");
+  await page.getByLabel("Found location").selectOption("Library");
+  await page.getByLabel("Found date").fill("2026-11-25");
+  await page.getByLabel("Pickup desk").selectOption("Library circulation desk");
+  await page.getByRole("button", { name: "Save report" }).click();
+  await page.getByRole("heading", { name: "Report recorded." }).waitFor();
+  await page.reload();
+  const code = await page.getByLabel("Private return receipt").inputValue();
+  await stopBackend(); await startBackend(new URL(api).port);
+  await page.getByRole("button", { name: "Find this report" }).click();
+  const title = page.getByRole("heading", { name: "Black earbuds in a green sleeve" });
+  await title.waitFor();
+  const reference = await page.getByLabel("Item description").inputValue();
+  assert.match(reference, /^FI-\d+$/);
+  assert.equal(await page.locator(".report-id").innerText(), reference);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  const byDescription = await (await search("earbuds library")).json();
+  assert.deepEqual(byDescription.matches.map(m => m.title), ["Black earbuds in a green sleeve"]);
+
+  const deskPage = await browser.newPage();
+  await deskPage.goto(site + "/#return");
+  await deskPage.getByLabel("Private return receipt").fill(code);
+  await deskPage.getByRole("button", { name: "Check receipt" }).click();
+  await deskPage.getByRole("heading", { name: "Black earbuds in a green sleeve" }).waitFor();
+  await deskPage.getByRole("checkbox").check();
+  await deskPage.getByRole("button", { name: "Confirm return" }).click();
+  await deskPage.getByRole("heading", { name: "Return recorded." }).waitFor();
+  await stopBackend(); await startBackend(new URL(api).port);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByRole("heading", { name: "This item has been returned" }).waitFor();
+  assert.equal((await (await search("earbuds library")).json()).matches.every(m => m.sample), true);
+  await page.close(); await deskPage.close();
 });
