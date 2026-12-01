@@ -41,6 +41,7 @@ export function ReportForm({ onFind }) {
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
   const pending = useRef(false);
   useEffect(() => {
     let active = true;
@@ -74,14 +75,18 @@ export function ReportForm({ onFind }) {
 
   return <><a className="back" href="#">Back to search</a>
     {record ? <section className="receipt">
-      <h1>Report recorded.</h1>
+      <h1>{record.returned ? "Return recorded." : "Report recorded."}</h1>
       <p className="intro">{fields.title} · FI-{record.id}</p>
       <dl className="report-details"><div><dt>Pick up at</dt><dd>{fields.pickupDesk}</dd></div></dl>
       <label htmlFor="private-copy">Private return receipt</label>
-      <input id="private-copy" value={receipt} readOnly onFocus={e => e.target.select()} />
+      <div className="controls"><input id="private-copy" value={receipt} readOnly onFocus={e => e.target.select()} />
+        <button className="retry" onClick={async () => {
+          try { await navigator.clipboard.writeText(receipt); setCopied(true); }
+          catch { document.getElementById("private-copy").focus(); }
+        }}>{copied ? "Copied" : "Copy receipt"}</button></div>
       <p>Save this code for the desk holding the item. Anyone with it can close the report after handover.</p>
       <div className="desk-actions"><button className="primary" onClick={() => onFind(record.id)}>Find this report</button>
-        <button className="retry" onClick={() => { saveSession({}); setFields(blank()); setReceipt(""); setRecord(null); setError(""); }}>Report another item</button></div>
+        <button className="retry" onClick={() => { saveSession({}); setFields(blank()); setReceipt(""); setRecord(null); setError(""); setCopied(false); }}>Report another item</button></div>
     </section> : <>
       <h1>Report a found item.</h1>
       <p className="intro">After leaving the item at a pickup desk, record where you found it and where its owner can collect it.</p>
@@ -104,6 +109,7 @@ export function ReportForm({ onFind }) {
 
 export function ReturnForm() {
   const [receipt, setReceipt] = useState("");
+  const [item, setItem] = useState(null);
   const [returned, setReturned] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -111,9 +117,11 @@ export function ReturnForm() {
     e.preventDefault(); if (busy) return;
     setBusy(true); setError("");
     try {
-      const result = await write("return", { receipt: receipt.trim().toLowerCase() });
-      setReturned(result.id);
-      if (readSession().record?.id === result.id) saveSession({});
+      const result = await write(item ? "return" : "receipt", { receipt: receipt.trim().toLowerCase() });
+      if (result.returned) {
+        setReturned(result.id);
+        if (readSession().record?.id === result.id) saveSession({});
+      } else setItem(result);
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
@@ -121,10 +129,11 @@ export function ReturnForm() {
     {returned ? <section role="status"><h1>Return recorded.</h1><p className="intro">FI-{returned} is closed and has been removed from search.</p></section> : <>
       <h1>Record a return.</h1><p className="intro">When the owner has identified and collected the item, close its report using the private receipt.</p>
       <form className="desk-form" onSubmit={submit}><label htmlFor="return-code">Private return receipt</label>
-        <input id="return-code" value={receipt} onChange={e => setReceipt(e.target.value)} required autoComplete="off" spellCheck={false} />
-        <label className="confirm"><input type="checkbox" required />I have handed the item to its owner.</label>
+        <input id="return-code" value={receipt} disabled={busy} onChange={e => { setReceipt(e.target.value); setItem(null); setError(""); }} required autoComplete="off" spellCheck={false} />
+        {item && <div className="handover"><h2>{item.title}</h2><p>FI-{item.id} · {item.pickupDesk}</p>
+          <label className="confirm"><input type="checkbox" required />I have handed this item to its owner.</label></div>}
         {error && <p role="alert" className="validation">{error}</p>}
-        <button className="primary" disabled={busy}>{busy ? "Saving…" : "Confirm return"}</button></form>
+        <button className="primary" disabled={busy}>{busy ? "Please wait…" : item ? "Confirm return" : "Check receipt"}</button></form>
     </>}
   </>;
 }
